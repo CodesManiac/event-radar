@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   canonicalCategory,
+  cityHasCoverage,
   FILTERABLE_CATEGORIES,
   findCity,
   NIGERIAN_CITIES,
   nawheCityMatches,
   providerCategories,
+  providerSupportsCity,
+  SUPPORTED_CITIES,
+  SUPPORTED_CITY_OPTIONS,
 } from "../taxonomy";
 import { EVENT_CATEGORIES } from "../types";
 
@@ -116,11 +120,28 @@ describe("filterable categories", () => {
 });
 
 describe("Nigerian cities", () => {
-  it("only offers cities a provider can filter on", () => {
-    expect(NIGERIAN_CITIES.map((city) => city.id)).toEqual(["lagos", "port-harcourt"]);
+  it("keeps parseable legacy ids but only offers covered cities in controls", () => {
+    expect(NIGERIAN_CITIES.map((city) => city.id)).toEqual([
+      "lagos",
+      "ibadan",
+      "port-harcourt",
+    ]);
+    expect(SUPPORTED_CITIES.map((city) => city.id)).toEqual(["lagos", "ibadan"]);
+    expect(SUPPORTED_CITY_OPTIONS.map((option) => option.label)).toEqual([
+      "All Nigeria",
+      "Lagos",
+      "Ibadan",
+    ]);
     expect(findCity("lagos")?.bushdrum).toBe("lagos");
-    // bushdrum has no Port Harcourt feed; nawhe does.
-    expect(findCity("port-harcourt")?.bushdrum).toBeUndefined();
+    // Ibadan is real but only nawhe can answer it; Port Harcourt is legacy URL
+    // compatibility only and must never be offered as a live control.
+    expect(findCity("ibadan")?.availability).toBe("limited");
+    expect(findCity("port-harcourt")?.availability).toBe("unsupported");
+    expect(cityHasCoverage("ibadan")).toBe(true);
+    expect(cityHasCoverage("port-harcourt")).toBe(false);
+    expect(providerSupportsCity("bushdrum", "ibadan")).toBe(false);
+    expect(providerSupportsCity("nawhe", "ibadan")).toBe(true);
+    expect(providerSupportsCity("nawhe", "port-harcourt")).toBe(false);
   });
 
   it("returns null for unknown cities", () => {

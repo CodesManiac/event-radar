@@ -1,143 +1,145 @@
-# EventRadar Nigeria
+# Event Radar Nigeria
 
-A live event-discovery app for Nigeria: one search box, one feed, real events from
-real providers. Every card on screen maps to a verified record from a public
-provider API — nothing is seeded, mocked, or inferred.
+Event Radar aggregates public event listings from multiple providers into one searchable, filterable discovery interface. It helps visitors find upcoming events in Nigeria and then visit the original source for details, registration or ticket purchases. Event Radar does not sell tickets or host events.
 
-![EventRadar Nigeria home feed](docs/screenshot-home.png)
+![Event Radar desktop discovery feed](docs/event-radar-desktop.jpg)
 
-## What it does
+## Features
 
-- **Search & filter** — free-text keyword, eight filterable categories (plus an
-  honest `other` fallback), and Nigerian city filters, all URL-driven
-  (`/?keyword=poetry&city=lagos&category=music`)
-  so every view is shareable and works without JavaScript.
-- **Honest data** — missing provider fields render as "nothing extra", never as
-  guesses. Unknown price? No price pill. No online flag? No online badge.
-- **Resilient feed** — one failing provider degrades to partial results (surfaced
-  per source) instead of a broken page; total outages produce a friendly error
-  state with retry.
-- **Fast by construction** — Next.js Partial Prerendering: the shell is static
-  HTML, the feed streams in per request; the service layer deduplicates
-  concurrent provider round-trips and caches responses for 60 s.
+- Multi-provider aggregation from Bushdrum and nawhe.
+- Keyword search and supported-location filtering.
+- Category navigation via shareable links.
+- Date presets and custom date ranges.
+- URL-driven filters that can be copied, bookmarked and shared.
+- Responsive event discovery with a mobile filter drawer enhanced by JavaScript.
+- Real provider imagery with decorative category artwork as a fallback.
+- Provider attribution on every card and in the site footer.
+- Timezone-aware date and time rendering.
+- Expired-event filtering while preserving ongoing events with a valid future end date.
+- Qualified result counts and bounded pagination.
+- Defensive normalization of untyped provider payloads.
+- Honest partial and complete provider-failure states.
+- Progressive enhancement: native GET forms and links work without JavaScript; JavaScript adds client-side navigation and the mobile drawer.
+- Accessible focus handling, keyboard operation and reduced-motion support.
 
-## Tech stack
+## Technology stack
 
-Next.js 16 (App Router, `cacheComponents` + Partial Prerendering) · React 19 ·
-TypeScript · Tailwind CSS v4 · Vitest + Testing Library. Zero database, zero
-auth, zero API keys — both providers are public and keyless.
+Versions below are the resolved versions in `package-lock.json`.
 
-## Getting started
-
-```bash
-npm install
-npm run dev        # http://localhost:3000
-```
-
-Requirements: **Node.js ≥ 20.9** (developed on Node 24). **No environment
-variables** — providers are keyless by design (see below).
-
-| Script | Purpose |
+| Area | Installed versions |
 | --- | --- |
-| `npm run dev` | Dev server (Turbopack) |
-| `npm run build` / `npm start` | Production build / serve |
-| `npm run lint` | ESLint (zero warnings) |
-| `npm run typecheck` | `tsc --noEmit` |
-| `npm test` / `npm run test:watch` | Vitest (115 tests, one-off / watch) |
+| Runtime | Node.js 24 (developed and validated); Node.js ≥ 20.9 expected for Next.js 16 |
+| Framework | Next.js 16.4.6 (App Router), React 19.3.0, React DOM 19.3.0 |
+| Language | TypeScript 5.9.3 |
+| Styling | Tailwind CSS 4.3.3 with `@tailwindcss/turbopack` 4.3.3 |
+| Tests | Vitest 5.0.5, Testing Library React 16.3.3, jsdom 30.1.3 |
+| Linting | ESLint 9.39.5, `eslint-config-next` 16.4.6 |
+| Types | `@types/node` 24.19.2, React type packages 19.x |
+
+No database, authentication, API keys or paid services are required.
 
 ## Architecture
 
-```
-app/
-  api/events/route.ts     GET /api/events — validation boundary (400/502/503)
-  page.tsx                Static hero shell + <Suspense> around the feed
-  loading.tsx error.tsx   Route-level streaming & error states
-components/
-  events-explorer.tsx     Async: parses URL → filters + nested Suspense
-  event-results.tsx       Async: fetches service → grid, states, pagination
-  event-card.tsx          Normalized event as a card (hybrid image policy)
-lib/events/
-  provider.ts             EventProvider interface (the extension point)
-  providers/bushdrum.ts   Adapter: bushdrum.com REST → normalized model
-  providers/nawhe.ts      Adapter: nawhe.com v1 → normalized model
-  service.ts              Merge, dedupe, sort, paginate, cache (60 s TTL)
-  query.ts types.ts       Validation, canonical model, page-size bounds
-  taxonomy.ts             Canonical categories/cities ↔ provider mappings
-  normalize.ts            Defensive readers for untyped upstream payloads
+```mermaid
+flowchart LR
+  A[Browser] --> B{Next.js entry}
+  B -->|Page request| C[Server-rendered home page]
+  B -->|GET /api/events| D[Route handler]
+  C --> E[Query validation]
+  D --> E
+  E --> F[Events service]
+  F --> G[TTL cache and in-flight coalescing]
+  G -->|Cache hit| J[Filter, merge, sort and paginate]
+  G -->|Cache miss| H[Provider adapters in parallel]
+  H --> I[Normalization and price/image guards]
+  I --> J
+  J --> K[HTML or JSON response]
+  K --> A
 ```
 
-**Provider adapters** are the backbone: each one owns its verified upstream
-contract (documented in its header), maps raw payloads into the single canonical
-`EventItem` model, and applies whatever filtering the provider actually supports.
-The service layer runs adapters in parallel, deduplicates on source-prefixed ids
-(conservative: distinct events are never merged across providers), sorts by start
-date, and serves bounded pages. Adding a provider is one file plus one entry in
-`EVENT_PROVIDERS`.
+### Rendering and caching
 
-### API
+- The home page uses **dynamic server-side rendering**. Query-dependent results are present in the initial HTML and work before hydration and with JavaScript disabled.
+- React Server Components render the page, results grid and provider-derived content. Client components are limited to interactive enhancements such as search navigation, the mobile drawer and the header location selector.
+- Cache Components, partial prerendering and streamed event-result placeholders are **not** active. The configuration sets `cacheComponents: false` and `partialPrefetching: false`, and there is no route-level loading boundary for the feed.
+- Provider adapters issue parallel fetches with per-provider `revalidate` windows: 120 seconds for Bushdrum and 60 seconds for nawhe.
+- The service keeps a 60-second, bounded in-process response cache (100 entries maximum). This cache is **per server instance** and is not a shared distributed cache.
+- Identical concurrent queries share one in-flight provider round-trip.
+- The trade-off is that an uncached page request waits for the relevant provider responses before returning HTML. In exchange, the feed is reliable without client JavaScript and provider failures can be represented directly in the server response.
+- `GET /api/events` exposes the same validated pipeline as JSON: `{ events, total, page, size, hasMore, totalIsExact, sources }`. Invalid queries return `400`; total provider failure returns `502`; provider rate limits return `503`.
 
-`GET /api/events` → `{ events, total, page, size, hasMore, sources }`
+### Data integrity
 
-| Param | Constraint |
+- A provider record must have a title, valid absolute source URL and usable start time; unusable records are skipped rather than fabricated.
+- Price values are never converted between currencies or rewritten. Numeric prices require a recognized ISO currency code, finite positive amounts and an ordered range. minor-unit fields are converted with currency-specific ISO exponents rather than a universal divisor. Numeric prices are suppressed when a provider label or explicit ticket-price statement reliably names a different currency; explicit Free and `Paid · see source` states remain.
+- Image URLs must be absolute HTTPS URLs. Non-network schemes fail closed, external images use `no-referrer` and lazy loading, and broken images fall back to category artwork. Only allowlisted hosts are routed through the Next.js image optimizer; the app is not an open image proxy.
+- Provider failures are isolated. One failing provider produces partial results with a visible notice; all relevant providers failing produces an error state. Raw provider errors and payloads never cross the API boundary.
+
+## Data sources and attribution
+
+Event data comes from:
+
+- [Bushdrum](https://bushdrum.com) — public events API, documented at [bushdrum.com/developers](https://bushdrum.com/developers). Bushdrum fair use requires visible credit and links back to the source.
+- [nawhe](https://nawhe.com) — public Events API, documented at [nawhe.com/developers/events-api](https://nawhe.com/developers/events-api) with an OpenAPI specification at `/api/v1/openapi.json`.
+
+Both providers are credited in the site footer, and each event card links to its original listing. Current location filters cover all available Nigerian results plus Lagos and Ibadan; the unfiltered Bushdrum view is Lagos-scoped because its API requires a city. Coverage is partial and varies by provider and city, so this app does not claim comprehensive nationwide inventory.
+
+TechLinkUp is **not** an integrated provider.
+
+## Local development
+
+### Prerequisites
+
+- Node.js ≥ 20.9 (Node.js 24 was used for validation)
+- npm
+- Network access to the two public provider APIs
+
+No environment variables or API keys are required.
+
+### Commands
+
+```bash
+npm ci
+npm run dev        # http://localhost:3000
+```
+
+| Script | Purpose |
 | --- | --- |
-| `keyword` | ≤ 100 characters |
-| `city` | Canonical id (`lagos`, `port-harcourt`) |
-| `category` | Canonical id (`music`, `sports`, `business`, …) |
-| `startDate` / `endDate` | `YYYY-MM-DD`, start ≤ end |
-| `page` | ≥ 1; deep pagination is bounded at offset 200 |
-| `size` | 1–50, default 20 |
+| `npm run dev` | Start the development server with Turbopack |
+| `npm run build` | Create the production build |
+| `npm start` | Serve the production build |
+| `npm run lint` | Run ESLint |
+| `npm run typecheck` | Generate route types and run `tsc --noEmit` |
+| `npm test` | Run the Vitest suite once |
+| `npm run test:watch` | Run Vitest in watch mode |
+| `npm audit` | Audit production and development dependencies |
+| `npm audit --omit=dev` | Audit production dependencies only |
 
-Errors are machine-safe codes mapped to HTTP: `400 invalid_query`,
-`502 provider_unavailable`, `503 rate_limited`. Responses carry
-`Cache-Control: max-age=60, stale-while-revalidate=120`, and `sources` reports
-each provider's outcome (`ok` / `error` / `rate-limited`) so clients can show
-partial results honestly. Provider stack traces and raw payloads never cross the
-route boundary.
+## Testing and security
 
-## Data-integrity decisions
+The final suite contains **155 tests in 18 files**. It covers provider adapters against contract fixtures and degraded payloads, query validation, price and image normalization, currency-specific minor-unit conversion, service caching and in-flight coalescing, pagination, component states, mobile drawer behaviour and accessibility interactions. Tests are offline and do not call live providers.
 
-- **No fabricated events.** A record missing a title, valid start time, or a
-  valid absolute event URL is skipped — not patched.
-- **Absolute URLs only.** Live payloads have shipped garbage like
-  `image_url: "COA"`; non-http(s) values degrade to `null` instead of resolving
-  against our own origin.
-- **Hybrid image policy.** Known CDN hosts go through the Next.js optimizer
-  (`lib/image-hosts.ts` is the single allowlist, shared with `next.config.ts`);
-  arbitrary organizer hosts render as a plain lazy `<img>` fetched by the
-  browser — the server is never an open proxy, and dead images degrade to the
-  card background.
-- **Null, don't guess.** `isFree`, prices, `isOnline`, venue/city — rendered only
-  when the provider states them.
+Final dependency audits reported **0 vulnerabilities** for both `npm audit` and `npm audit --omit=dev`. Non-advisory npm notices remain for a deprecated `eslint` release line and blocked optional install scripts on this machine.
 
-## Known limitations (by design)
+Image handling is deliberately narrow: only absolute HTTPS URLs are accepted, relative and unsafe schemes are rejected, external images send `no-referrer`, and only an explicit host allowlist is proxied through the optimizer. Provider failures are tested at both adapter and UI levels. These measures reduce risk; they are not a guarantee of security or full WCAG compliance.
 
-- **`bushdrum` "All Nigeria" is Lagos-scoped.** Its API requires a city slug and
-  silently ignores unknown params, so the unfiltered view queries its first
-  Nigerian city (Lagos). Other cities are exact when selected.
-- **`nawhe` has a small Nigerian inventory**, and its list endpoint exposes no
-  server-side category/date filtering — those are applied locally over a
-  bounded fetch window, so deep nawhe results are capped.
-- **`bushdrum` never reports online-ness** (`isOnline: null`): the API exposes
-  venue presence but no explicit flag, and guessing is off-limits.
-- **`total` is the pre-dedupe sum** of provider totals; it can slightly exceed
-  the number of distinct events you can page through.
-- **Deep pagination is bounded** (offset ≤ 200) to keep provider load honest.
-- **Deferred providers.** AllEvents and Ticketmaster were evaluated in Phase 1
-  and deferred: both require API keys/approval, which conflicts with the
-  keyless, verifiable-first scope. The adapter interface makes them a
-  localized addition when keys are available.
+## Known limitations
 
-## Providers & attribution
+- The feed depends on upstream provider coverage and data quality.
+- Geographic coverage is limited to the Nigerian locations exposed by the current adapters.
+- Cross-provider duplicates may remain where event identity cannot be reliably established.
+- Provider fetches are bounded, so totals can be qualified rather than exact.
+- Pagination is bounded to a reachable offset window.
+- The service cache is per Node.js instance rather than shared across instances.
+- Uncached requests wait for relevant provider responses before initial HTML is returned.
+- External provider images may become unavailable or change without notice.
+- Provider-supplied price data can still be unreliable; suspicious but structurally valid values are shown verbatim or omitted only when there is reliable contradictory evidence.
+- Event Radar does not sell tickets, manage registrations or host events.
 
-Event data from [Bushdrum](https://bushdrum.com) and [nawhe](https://nawhe.com).
-Bushdrum's fair-use terms require crediting and linking back — handled in the
-site footer. Provider names, marks, and event content belong to their owners;
-this app only indexes and links to publicly listed events.
+## Future improvements
 
-## Testing
+Possible future work includes authorized additional providers, broader geographic coverage and stronger cross-provider event matching. No delivery schedule is promised.
 
-115 tests across 16 files: provider adapters (contract fixtures + degraded
-payloads), query validation, service caching/dedupe/pagination, and
-component behaviour (filter composition, states, pagination, hybrid images)
-via Testing Library + jsdom. CI-friendly and fully offline — no live network
-calls in tests.
+## Screenshot
+
+The current production interface is shown above and saved at `docs/event-radar-desktop.jpg`.

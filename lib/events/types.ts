@@ -31,6 +31,8 @@ export interface EventItem {
   imageUrl: string | null;
   /** ISO 8601 start date/time (offset-qualified when the provider exposes a time zone). */
   startDate: string;
+  /** True when the provider supplied only a date, so no clock time is implied. */
+  isDateOnly: boolean;
   endDate: string | null;
   timezone: string | null;
   venue: string | null;
@@ -86,6 +88,11 @@ export interface EventsPage {
   page: number;
   size: number;
   hasMore: boolean;
+  /**
+   * True only when every relevant provider succeeded and exhausted its
+   * matching inventory. Otherwise the UI must qualify the count.
+   */
+  totalIsExact: boolean;
   /** Per-provider outcome so the UI can surface partial results honestly. */
   sources: SourceStatus[];
 }

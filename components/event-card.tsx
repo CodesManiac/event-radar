@@ -1,9 +1,8 @@
-import Image from "next/image";
-import { canOptimizeImage } from "@/lib/image-hosts";
-import { formatEventDate, formatEventDateTime, formatPriceRange } from "@/lib/format";
+import { formatEventBadge, formatEventDate, formatEventDateTime, formatEventTime, formatPriceRange } from "@/lib/format";
 import { categoryLabel, sourceLabel } from "@/lib/events/taxonomy";
 import type { EventItem } from "@/lib/events/types";
-import { RadarMark } from "./radar-mark";
+import { CategoryArtwork } from "./category-artwork";
+import { EventImage } from "./event-image";
 
 /**
  * Price pill text: the provider's own statement, never an estimate.
@@ -13,7 +12,7 @@ function priceLabel(event: EventItem): string | null {
   if (event.isFree === true) return "Free";
   const range = formatPriceRange(event.priceMin, event.priceMax, event.currency);
   if (range) return range;
-  if (event.isFree === false) return "Paid";
+  if (event.isFree === false) return "Paid · see source";
   return null;
 }
 
@@ -31,83 +30,60 @@ function PinIcon() {
   );
 }
 
-/**
- * Card artwork: optimized for allowlisted CDN hosts, plain lazy <img> for
- * everything else (arbitrary organizer sites). The browser loads those
- * directly — never the server — so a hostile or dead URL can neither crash
- * the page nor turn the app into an open proxy. A failed image degrades to
- * the card's navy background.
- */
-function EventImage({ url }: { url: string }) {
-  if (canOptimizeImage(url)) {
-    return (
-      <Image
-        src={url}
-        alt=""
-        fill
-        sizes="(min-width: 1280px) 25vw, (min-width: 640px) 50vw, 100vw"
-        className="object-cover transition duration-300 group-hover:scale-[1.03]"
-      />
-    );
-  }
-  // The browser fetches unlisted hosts directly; see lib/image-hosts.ts.
-  return (
-    // eslint-disable-next-line @next/next/no-img-element -- deliberate fallback for arbitrary provider image hosts
-    <img
-      src={url}
-      alt=""
-      loading="lazy"
-      decoding="async"
-      className="absolute inset-0 h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-    />
-  );
-}
-
 /** One normalized event as a card. Null fields simply render nothing extra. */
 export function EventCard({ event }: { event: EventItem }) {
   const price = priceLabel(event);
   const location = [event.venue, event.city].filter(Boolean).join(" · ");
+  const badge = formatEventBadge(event.startDate, event.timezone);
+  const time = event.isDateOnly ? "All day" : formatEventTime(event.startDate, event.timezone);
 
   return (
-    <article className="group flex flex-col overflow-hidden rounded-2xl border border-navy-700 bg-navy-800 transition duration-200 hover:border-purple/60 hover:shadow-[0_16px_38px_-18px_rgba(142,5,194,0.55)]">
-      <div className="relative h-44 w-full overflow-hidden bg-navy-700">
+    <article className="group flex h-full flex-col overflow-hidden rounded-[var(--radius-card)] border border-navy-700 bg-navy-800 shadow-[var(--shadow-card)] transition duration-base hover:border-purple/60 hover:shadow-[var(--shadow-card-hover)]">
+      <div className="relative aspect-[16/10] w-full overflow-hidden bg-navy-700">
         {event.imageUrl ? (
-          <EventImage url={event.imageUrl} />
+          <EventImage url={event.imageUrl} category={event.category} />
         ) : (
-          <div
-            aria-hidden="true"
-            className="flex h-full w-full items-center justify-center bg-[linear-gradient(135deg,#101e44,#0a1433_55%,#2a0f47)]"
-          >
-            <RadarMark className="h-12 w-12 text-indigo/50" />
-          </div>
+          <CategoryArtwork category={event.category} />
         )}
-        <span className="absolute left-3 top-3 rounded-full border border-ice/15 bg-navy/85 px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-ice/85 backdrop-blur">
+        <span className="absolute left-3 top-3 rounded-full border border-ice/20 bg-navy/85 px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-ice-soft backdrop-blur">
           {categoryLabel(event.category)}
         </span>
         {event.isOnline === true && (
-          <span className="absolute right-3 top-3 rounded-full border border-indigo/60 bg-indigo/25 px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-ice backdrop-blur">
+          <span className="absolute right-3 top-3 rounded-full border border-indigo/60 bg-indigo/25 px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-ice-strong backdrop-blur">
             Online
           </span>
         )}
+        <span className="absolute bottom-3 left-3 flex h-12 min-w-12 flex-col items-center justify-center rounded-xl border border-ice/15 bg-navy/90 px-2 text-ice-strong backdrop-blur">
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-indigo-300">
+            {badge.month}
+          </span>
+          <span className="text-lg font-semibold leading-none">{badge.day}</span>
+        </span>
       </div>
 
-      <div className="flex flex-1 flex-col gap-2.5 p-4">
-        <p className="text-xs font-medium uppercase tracking-wider text-indigo-300">
-          <time dateTime={event.startDate}>{formatEventDateTime(event.startDate, event.timezone)}</time>
+      <div className="flex flex-1 flex-col gap-2.5 p-4 sm:p-5">
+        <p className="text-xs font-medium text-indigo-300">
+          <time dateTime={event.startDate} className="sr-only">
+            {formatEventDateTime(event.startDate, event.timezone)}
+          </time>
+          <span aria-hidden="true">{time ?? "Date to be confirmed"}</span>
+          {event.timezone && time && !event.isDateOnly && (
+            <span className="ml-1 text-ice-muted">WAT</span>
+          )}
           {event.endDate && (
             <>
-              <span aria-hidden="true"> → </span>
-              <span className="text-indigo-300/70">ends {formatEventDate(event.endDate, event.timezone)}</span>
+              <span aria-hidden="true"> · </span>
+              <span aria-hidden="true">ends {formatEventDate(event.endDate, event.timezone)}</span>
             </>
           )}
         </p>
 
-        <h3 className="text-base font-semibold leading-snug">
+        <h3 className="text-base font-semibold leading-snug text-ice-strong">
           <a
             href={event.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-ice transition hover:text-indigo-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300"
+            className="rounded-sm transition hover:text-indigo-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300"
           >
             {event.title}
             <span className="sr-only"> — open the event page at {sourceLabel(event.source)} in a new tab</span>
@@ -115,23 +91,25 @@ export function EventCard({ event }: { event: EventItem }) {
         </h3>
 
         {event.description && (
-          <p className="line-clamp-2 text-sm leading-relaxed text-ice/60">{event.description}</p>
+          <p className="line-clamp-2 text-sm leading-relaxed text-ice-soft">{event.description}</p>
         )}
 
         {location && (
-          <p className="flex items-center gap-1.5 text-sm text-ice/75">
+          <p className="flex items-center gap-1.5 text-sm text-ice-soft">
             <PinIcon />
             <span className="truncate">{location}</span>
           </p>
         )}
 
         <div className="mt-auto flex items-center justify-between gap-2 border-t border-navy-700/70 pt-3">
-          {price ? (
-            <span className="rounded-full border border-purple/45 bg-purple/15 px-2.5 py-1 text-xs font-semibold text-ice">
-              {price}
-            </span>
-          ) : null}
-          <span className="ml-auto text-[11px] uppercase tracking-wider text-ice/40">
+          <div className="flex min-h-7 items-center gap-2">
+            {price ? (
+              <span className="rounded-full border border-purple/45 bg-purple/15 px-2.5 py-1 text-xs font-semibold text-ice-strong">
+                {price}
+              </span>
+            ) : null}
+          </div>
+          <span className="text-[11px] uppercase tracking-wider text-ice-muted">
             via {sourceLabel(event.source)}
           </span>
         </div>

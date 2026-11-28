@@ -13,6 +13,7 @@ export function makeEvent(overrides: Partial<EventItem> = {}): EventItem {
     description: "Energy industry gathering.",
     imageUrl: null,
     startDate: "2026-11-03T10:00:00+01:00",
+    isDateOnly: false,
     endDate: null,
     timezone: "Africa/Lagos",
     venue: "Eko Hotel",
@@ -53,6 +54,7 @@ export function makePage(
     page: 1,
     size: 20,
     hasMore: false,
+    totalIsExact: true,
     sources: [{ source: "bushdrum", state: "ok" }],
     ...overrides,
   };

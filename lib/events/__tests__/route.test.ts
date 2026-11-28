@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/events/route";
+import { addDays, todayInAppZone } from "@/lib/events/datetime";
 import { clearEventsCache } from "@/lib/events/service";
+
+const TODAY = todayInAppZone();
 
 const BUSHDRUM_EVENT = {
   id: 1,
   title: "Nigeria Energy",
   url: "https://bushdrum.com/e/1",
-  start_time: "2026-10-27T10:00:00",
+  start_time: `${addDays(TODAY, 1)}T10:00:00`,
   end_time: null,
   summary: "Energy industry gathering.",
   category: "conference",
@@ -27,7 +30,7 @@ const NAWHE_EVENT = {
   category: "concerts-music",
   tags: [],
   status: "scheduled",
-  start: "2026-12-10T18:00:00+01:00",
+  start: `${addDays(TODAY, 10)}T18:00:00+01:00`,
   end: null,
   timezone: "Africa/Lagos",
   image: { url: "https://nawhe.com/media/headies.webp" },
@@ -80,6 +83,7 @@ beforeEach(() => {
   clearEventsCache();
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
+  vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -98,10 +102,19 @@ describe("GET /api/events", () => {
       page: number;
       size: number;
       hasMore: boolean;
+      totalIsExact: boolean;
       sources: Array<{ source: string; state: string }>;
     };
 
-    expect(Object.keys(body).sort()).toEqual(["events", "hasMore", "page", "size", "sources", "total"]);
+    expect(Object.keys(body).sort()).toEqual([
+      "events",
+      "hasMore",
+      "page",
+      "size",
+      "sources",
+      "total",
+      "totalIsExact",
+    ]);
     expect(body.total).toBe(2);
     expect(body.page).toBe(1);
     expect(body.size).toBe(10);
@@ -110,7 +123,8 @@ describe("GET /api/events", () => {
       { source: "bushdrum", state: "ok" },
       { source: "nawhe", state: "ok" },
     ]);
-    // Sorted by start date: the October bushdrum event preceds the December one.
+    expect(body.totalIsExact).toBe(true);
+    // Sorted by start date: the earlier Bushdrum event precedes the later one.
     expect(body.events.map((event) => event.id)).toEqual(["bushdrum:1", "nawhe:76"]);
   });
 

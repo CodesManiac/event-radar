@@ -1,26 +1,18 @@
-import { Suspense } from "react";
 import type { ReactNode } from "react";
-import { eventsHref } from "@/lib/events/href";
 import { parseEventQuery, toURLSearchParams } from "@/lib/events/query";
 import { EventsError, type EventQuery } from "@/lib/events/types";
-import { EventFilters } from "./event-filters";
+import { ActiveFilterSummary } from "./active-filter-summary";
+import { CategoryNavigation } from "./category-navigation";
 import { EventResults } from "./event-results";
 import { FeedErrorState } from "./feed-states";
-import { ResultsSkeleton } from "./skeletons";
 
 interface EventsExplorerProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
 /**
- * The interactive feed area.
- *
- * Awaits the page's `searchParams` promise (kept below the page's Suspense
- * boundary so the hero renders as part of the static shell), validates the
- * parameters through the same parser as `GET /api/events`, renders the filter
- * sidebar immediately, and streams results in a nested Suspense boundary whose
- * key changes with the query — so every navigation shows a fresh skeleton
- * rather than stale events.
+ * All controls are URL-driven and render with the results in the initial HTML
+ * so filtering and pagination also work with JavaScript disabled.
  */
 export async function EventsExplorer({ searchParams }: EventsExplorerProps): Promise<ReactNode> {
   const params = await searchParams;
@@ -36,13 +28,10 @@ export async function EventsExplorer({ searchParams }: EventsExplorerProps): Pro
   }
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[300px_minmax(0,1fr)] lg:items-start">
-      <div className="lg:sticky lg:top-24">
-        <EventFilters query={query} />
-      </div>
-      <Suspense fallback={<ResultsSkeleton />} key={eventsHref(query)}>
-        <EventResults query={query} />
-      </Suspense>
+    <div className="space-y-3 sm:space-y-4 lg:space-y-5">
+      <ActiveFilterSummary query={query} />
+      <CategoryNavigation query={query} />
+      <EventResults query={query} />
     </div>
   );
 }

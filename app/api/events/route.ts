@@ -12,9 +12,8 @@ import { parseEventQuery } from "@/lib/events/query";
 import { getEvents } from "@/lib/events/service";
 import { EventsError } from "@/lib/events/types";
 
-// Note: no `runtime` segment export — `cacheComponents: true` in
-// next.config.ts forbids route segment runtime config, and the default
-// Node.js runtime is what this route needs (no Edge-only APIs are used).
+// The default Node.js runtime is used deliberately; this route needs no
+// Edge-only APIs and defines no extra runtime segment config.
 
 const STATUS_BY_CODE: Record<EventsError["code"], number> = {
   invalid_query: 400,
@@ -32,8 +31,7 @@ export async function GET(request: Request): Promise<Response> {
       headers: { "Cache-Control": "public, max-age=60, stale-while-revalidate=120" },
     });
   } catch (error) {
-    // Next.js control-flow errors (e.g. the prerender bail-out that marks this
-    // route dynamic under `cacheComponents`) carry a digest and must propagate.
+    // Next.js control-flow errors carry a digest and must propagate.
     if (typeof error === "object" && error !== null && "digest" in error) throw error;
 
     if (error instanceof EventsError) {

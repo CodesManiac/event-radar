@@ -65,3 +65,21 @@ export function asAbsoluteUrl(value: unknown): string | null {
     return null;
   }
 }
+
+/**
+ * Stricter reader for production image URLs. Only ordinary absolute HTTPS
+ * URLs are accepted: no relative fragments, no credentials, no `data:`,
+ * `javascript:` or other non-network schemes.
+ */
+export function asHttpsUrl(value: unknown): string | null {
+  const raw = asString(value);
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:" || !parsed.hostname) return null;
+    if (parsed.username || parsed.password) return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}

@@ -6,8 +6,11 @@ const nextConfig: NextConfig = {
   experimental: {
     agentFeedback: true,
   },
-  cacheComponents: true,
-  partialPrefetching: true,
+  // Streamed Cache Components are revealed by client scripts, so they can
+  // never satisfy the required no-JavaScript URL-driven feed. Render this
+  // route's query-dependent content in the initial HTML instead.
+  cacheComponents: false,
+  partialPrefetching: false,
   images: {
     /**
      * Provider image hosts observed in verified payloads (see
@@ -21,6 +24,9 @@ const nextConfig: NextConfig = {
     })),
   },
   turbopack: {
+    // Make the repository root explicit so a parent-directory lockfile is
+    // never considered part of this project's build graph.
+    root: process.cwd(),
     rules: {
       "*.css": {
         loaders: ["@tailwindcss/turbopack"],

@@ -27,6 +27,10 @@ export interface ProviderResult {
   events: EventItem[];
   /** Total matching items known to the provider for this query. */
   total: number;
+  /** True when the provider exhausted its matching inventory for this query. */
+  complete: boolean;
+  /** True when more matching items may exist beyond the returned `events`. */
+  mayHaveMore: boolean;
 }
 
 export interface EventProvider {

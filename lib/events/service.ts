@@ -2,12 +2,14 @@
  * Events service: merges provider results into one normalized, sorted,
  * paginated feed.
  *
- * - Providers run in parallel; a failing provider degrades the feed to
- *   partial results (surfaced through `sources`) instead of failing the page.
- * - Pagination is bounded (PRD §10) and results are deduplicated on the
- *   normalized id, which is source-prefixed so distinct events are never
- *   merged across providers (PRD §6 "conservative deduplication").
- * - Successful responses are cached in-process for a short window, and
+ * - Only providers that can answer a query are called; unsupported providers
+ *   are neither failures nor sources of misleading empty totals.
+ * - Providers run in parallel; a failing relevant provider degrades the feed
+ *   to partial results (surfaced through `sources`) instead of failing the page.
+ * - Pagination stays bounded and results are deduplicated on the normalized,
+ *   source-prefixed id. Counts are only called exact when every relevant
+ *   provider succeeded and reported that its inventory was exhausted.
+ * - Successful responses are cached in-process for a short window and
  *   identical concurrent requests share one provider round-trip.
  */
 
@@ -16,14 +18,29 @@ import { isRateLimitError } from "./http";
 import type { EventProvider } from "./provider";
 import { bushdrumProvider } from "./providers/bushdrum";
 import { nawheProvider } from "./providers/nawhe";
-import { EventsError, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, type EventItem, type EventQuery, type EventsPage } from "./types";
+import {
+  cityHasCoverage,
+  providerSupportsCategory,
+  providerSupportsCity,
+  PROVIDER_CAPABILITIES,
+  type ProviderKey,
+} from "./taxonomy";
+import {
+  EventsError,
+  DEFAULT_PAGE_SIZE,
+  MAX_PAGE_SIZE,
+  type EventItem,
+  type EventQuery,
+  type EventsPage,
+} from "./types";
+import { eventIsUpcoming } from "./upcoming";
 
 export { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE };
 
 /** Providers configured for this deployment (keyless, verified contracts). */
 export const EVENT_PROVIDERS: EventProvider[] = [bushdrumProvider, nawheProvider];
 
-/** Deepest reachable offset: 200 items across all providers combined. */
+/** Deepest reachable first-item offset across all providers combined. */
 export const MAX_OFFSET = 200;
 
 const DEFAULT_CACHE_TTL_MS = 60_000;
@@ -34,6 +51,26 @@ function byStartDate(left: EventItem, right: EventItem): number {
   if (diff !== 0) return diff;
   // Stable tie-break so chunked provider pages paginate deterministically.
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+}
+
+function emptyPage(query: EventQuery): EventsPage {
+  return {
+    events: [],
+    total: 0,
+    page: query.page,
+    size: query.size,
+    hasMore: false,
+    totalIsExact: true,
+    sources: [],
+  };
+}
+
+/**
+ * Test stubs inject arbitrary source names; real providers are filtered by the
+ * capability map so unrelated sources are never counted as failed.
+ */
+function isKnownProvider(source: string): source is ProviderKey {
+  return Object.prototype.hasOwnProperty.call(PROVIDER_CAPABILITIES, source);
 }
 
 export interface EventsService {
@@ -72,10 +109,24 @@ export function createEventsService(
   }
 
   async function runProviders(query: EventQuery, need: number): Promise<EventsPage> {
-    const offset = (query.page - 1) * query.size;
+    if (!cityHasCoverage(query.city)) return emptyPage(query);
 
+    const relevant = providers.filter((provider) => {
+      if (!provider.isAvailable) return false;
+      if (!isKnownProvider(provider.source)) return true;
+      return (
+        providerSupportsCity(provider.source, query.city) &&
+        providerSupportsCategory(provider.source, query.category)
+      );
+    });
+
+    // A category or city no configured provider can answer is an honest empty
+    // result, not a provider failure.
+    if (relevant.length === 0) return emptyPage(query);
+
+    const offset = (query.page - 1) * query.size;
     const settled = await Promise.allSettled(
-      providers.map((provider) =>
+      relevant.map((provider) =>
         provider.fetchEvents({
           keyword: query.keyword,
           cityId: query.city,
@@ -89,25 +140,40 @@ export function createEventsService(
 
     const merged = new Map<string, EventItem>();
     const sources: EventsPage["sources"] = [];
-    let total = 0;
+    let summedTotal = 0;
+    let duplicateCount = 0;
     let successCount = 0;
+    let totalIsExact = true;
+    let mayHaveMore = false;
     let sawRateLimit = false;
 
     settled.forEach((result, index) => {
-      const source = providers[index].source;
+      const source = relevant[index].source;
 
       if (result.status === "fulfilled") {
         successCount += 1;
-        total += result.value.total;
-        sources.push({ source, state: "ok" });
-        for (const event of result.value.events) {
+        const value = result.value;
+        const seen = new Set<string>();
+
+        for (const event of value.events) {
+          // Defensive backstop: adapters already apply the same rule locally.
+          if (!eventIsUpcoming(event)) continue;
+          if (seen.has(event.id)) continue;
+          seen.add(event.id);
           if (!merged.has(event.id)) merged.set(event.id, event);
         }
+
+        duplicateCount += Math.max(0, value.events.length - seen.size);
+        summedTotal += Math.max(0, value.total);
+        if (value.complete !== true) totalIsExact = false;
+        if (value.mayHaveMore === true) mayHaveMore = true;
+        sources.push({ source, state: "ok" });
         return;
       }
 
       const rateLimited = isRateLimitError(result.reason);
       sawRateLimit = sawRateLimit || rateLimited;
+      totalIsExact = false;
       sources.push({ source, state: rateLimited ? "rate-limited" : "error" });
       // Server-side diagnostics only; never returned to the client.
       console.error(`[events] provider "${source}" failed`, result.reason);
@@ -125,16 +191,20 @@ export function createEventsService(
           );
     }
 
+    const total = Math.max(0, summedTotal - duplicateCount);
     const events = [...merged.values()].sort(byStartDate).slice(offset, offset + query.size);
+    const nextOffset = offset + query.size;
 
     return {
       events,
       total,
       page: query.page,
       size: query.size,
-      // A page that came back short means the deduplicated merge is exhausted,
-      // even when summed provider totals claim more — never promise a dead page.
-      hasMore: events.length === query.size && offset + query.size < total,
+      // Never promise a page past the reachable window or a page we know is
+      // empty. An upper-bound total alone is not enough: some provider must
+      // still report continuation information.
+      hasMore: nextOffset <= MAX_OFFSET && offset + events.length < total && mayHaveMore,
+      totalIsExact,
       sources,
     };
   }
@@ -153,6 +223,8 @@ export function createEventsService(
       const pending = inFlight.get(key);
       if (pending) return pending;
 
+      // Bounded upstream request: ask only for enough leading items to fill
+      // this page. Providers report whether that exhausted their inventory.
       const task = runProviders(query, offset + query.size)
         .then((page) => {
           writeCache(key, page);

@@ -7,9 +7,14 @@
  */
 
 import { isValidIsoDay } from "./datetime";
-import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "./service";
-import { findCity, isFilterableCategory, NIGERIAN_CITIES } from "./taxonomy";
-import { EventsError, type EventCategory, type EventQuery } from "./types";
+import { findCity, isFilterableCategory, SUPPORTED_CITIES } from "./taxonomy";
+import {
+  DEFAULT_PAGE_SIZE,
+  EventsError,
+  MAX_PAGE_SIZE,
+  type EventCategory,
+  type EventQuery,
+} from "./types";
 
 const MAX_KEYWORD_LENGTH = 100;
 const MIN_YEAR = 2000;
@@ -51,7 +56,7 @@ export function parseEventQuery(params: URLSearchParams): EventQuery {
   const cityRaw = params.get("city")?.trim() || null;
   if (cityRaw && !findCity(cityRaw)) {
     invalid(
-      `"${cityRaw}" is not a supported city. Supported: ${NIGERIAN_CITIES.map((c) => c.id).join(", ")}.`,
+      `"${cityRaw}" is not a supported city. Supported: ${SUPPORTED_CITIES.map((c) => c.id).join(", ")}.`,
     );
   }
 
