@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToStaticMarkup } from "react-dom/server";
 import { ActiveFilterSummary } from "../active-filter-summary";
 import { CategoryNavigation } from "../category-navigation";
 import { DiscoverySearch } from "../discovery-search";
@@ -18,7 +19,9 @@ beforeEach(() => {
 
 describe("DiscoverySearch", () => {
   it("keeps the feed working without JavaScript: plain GET form with hidden filters", () => {
-    render(
+    // Server output is the no-JS experience: the native select is functional
+    // there, while hydration replaces it with exactly one custom control.
+    const html = renderToStaticMarkup(
       <DiscoverySearch
         query={makeQuery({
           city: "lagos",
@@ -29,31 +32,28 @@ describe("DiscoverySearch", () => {
       />,
     );
 
-    const form = screen.getByRole("search", { name: "Search events" });
-    expect(form).toHaveAttribute("action", "/");
-    expect(form).toHaveAttribute("method", "get");
-    expect(screen.getByRole("searchbox", { name: "Search events" })).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Supported location" })).toHaveValue("lagos");
-
-    const hidden = Array.from(form.querySelectorAll('input[type="hidden"]')).map((input) => [
-      input.getAttribute("name"),
-      input.getAttribute("value"),
-    ]);
-    expect(hidden).toEqual([
-      ["category", "music"],
-      ["startDate", "2026-12-01"],
-      ["endDate", "2026-12-31"],
-    ]);
+    expect(html).toContain('action="/"');
+    expect(html).toContain('method="get"');
+    expect(html).toContain('name="keyword"');
+    expect(html).toMatch(/<select[^>]*name="city"/);
+    expect(html).toMatch(/<option[^>]*value="lagos"[^>]*selected/);
+    expect(html).toContain('name="category" value="music"');
+    expect(html).toContain('name="startDate" value="2026-12-01"');
+    expect(html).toContain('name="endDate" value="2026-12-31"');
+    expect(html).not.toContain('aria-haspopup="listbox"');
   });
 
-  it("offers only supported locations", () => {
+  it("offers only supported locations in the enhanced listbox", async () => {
+    const user = userEvent.setup();
     render(<DiscoverySearch query={makeQuery()} />);
-    const select = screen.getByRole("combobox", { name: "Supported location" });
-    expect(Array.from(select.querySelectorAll("option")).map((option) => option.textContent)).toEqual([
+
+    await user.click(screen.getByRole("button", { name: "Supported location" }));
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
       "All Nigeria",
       "Lagos",
       "Ibadan",
     ]);
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   });
 
   it("submits a trimmed keyword and selected location, preserving filters and resetting paging", async () => {
@@ -67,7 +67,8 @@ describe("DiscoverySearch", () => {
     const input = screen.getByRole("searchbox", { name: "Search events" });
     await user.clear(input);
     await user.type(input, "  afrobeat  ");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Supported location" }), "ibadan");
+    await user.click(screen.getByRole("button", { name: "Supported location" }));
+    await user.click(screen.getByRole("option", { name: "Ibadan" }));
     await user.click(screen.getByRole("button", { name: "Search" }));
 
     expect(push).toHaveBeenCalledWith("/?keyword=afrobeat&city=ibadan&category=music");

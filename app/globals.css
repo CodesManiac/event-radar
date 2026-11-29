@@ -80,6 +80,38 @@ dialog:not([open]) {
   pointer-events: none;
 }
 
+/* Location listbox entrance/exit. Reduced-motion rules below neutralise both. */
+@keyframes location-dropdown-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes location-dropdown-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+}
+
+.location-dropdown-in {
+  animation: location-dropdown-in var(--duration-fast) var(--ease-out) both;
+}
+
+.location-dropdown-out {
+  animation: location-dropdown-out var(--duration-fast) var(--ease-out) both;
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

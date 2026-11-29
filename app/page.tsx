@@ -35,8 +35,8 @@ export default async function HomePage({ searchParams }: HomePageProps) {
 
   return (
     <>
-      <section className="relative overflow-hidden border-b border-navy-700/60">
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+      <section className="relative border-b border-navy-700/60">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
           <div className="absolute -top-32 left-1/2 h-64 w-[520px] -translate-x-1/2 rounded-full bg-purple/20 blur-[110px]" />
           <div className="absolute -right-24 top-6 h-56 w-56 rounded-full bg-indigo/15 blur-3xl" />
         </div>

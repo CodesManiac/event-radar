@@ -1,9 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import type { FormEvent } from "react";
+import { useState, type FormEvent } from "react";
+import { LocationSelector } from "./location-selector";
 import { eventsHref } from "@/lib/events/href";
-import { SUPPORTED_CITY_OPTIONS } from "@/lib/events/taxonomy";
 import type { EventQuery } from "@/lib/events/types";
 
 /**
@@ -12,6 +12,14 @@ import type { EventQuery } from "@/lib/events/types";
  */
 export function DiscoverySearch({ query }: { query: EventQuery }) {
   const router = useRouter();
+  const [city, setCity] = useState(query.city ?? "");
+  const [syncedCity, setSyncedCity] = useState(query.city ?? "");
+
+  // Keep the form control aligned with URL-driven filters without an effect.
+  if (syncedCity !== (query.city ?? "")) {
+    setSyncedCity(query.city ?? "");
+    setCity(query.city ?? "");
+  }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -59,21 +67,15 @@ export function DiscoverySearch({ query }: { query: EventQuery }) {
 
       <div className="flex min-w-0 gap-2">
         <div className="min-w-0 flex-1 sm:w-44 sm:flex-none">
-          <label htmlFor="discover-city" className="sr-only">
-            Supported location
-          </label>
-          <select
+          <LocationSelector
             id="discover-city"
             name="city"
-            defaultValue={query.city ?? ""}
-            className="min-h-11 w-full cursor-pointer rounded-xl border border-navy-700 bg-navy px-3 text-sm text-ice focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300"
-          >
-            {SUPPORTED_CITY_OPTIONS.map((option) => (
-              <option key={option.id || "all"} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+            value={city}
+            onChange={setCity}
+            variant="field"
+            fallback="form"
+            align="start"
+          />
         </div>
         <button
           type="submit"
