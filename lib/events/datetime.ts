@@ -70,6 +70,28 @@ export function withZoneOffset(naiveIso: string, timeZone: string | null): strin
   return `${trimmed}${suffix}`;
 }
 
+/**
+ * Normalizes either a full timestamp or a date-only provider value.
+ *
+ * Date-only starts become midnight in the provider zone; date-only ends become
+ * the end of that day so a multi-day event is not dropped early. The
+ * `isDateOnly` flag lets the UI avoid inventing a clock time.
+ */
+export function normalizeProviderDate(
+  value: string,
+  timeZone: string | null,
+  endOfDay = false,
+): { iso: string; isDateOnly: boolean } | null {
+  const raw = value.trim();
+  if (isValidIsoDay(raw)) {
+    const clock = endOfDay ? "23:59:59" : "00:00:00";
+    const iso = withZoneOffset(`${raw}T${clock}`, timeZone);
+    return iso && isParseableIso(iso) ? { iso, isDateOnly: true } : null;
+  }
+  const iso = withZoneOffset(raw, timeZone);
+  return iso && isParseableIso(iso) ? { iso, isDateOnly: false } : null;
+}
+
 /** `YYYY-MM-DD` for `date` as seen in `timeZone`. */
 export function isoDayInZone(date: Date, timeZone: string): string {
   const formatter = new Intl.DateTimeFormat("en-CA", {

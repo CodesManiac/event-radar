@@ -1,49 +1,72 @@
-import { Suspense } from "react";
+import { DiscoverySearch } from "@/components/discovery-search";
 import { EventsExplorer } from "@/components/events-explorer";
-import { FeedSkeleton } from "@/components/skeletons";
+import { parseEventQuery, toURLSearchParams } from "@/lib/events/query";
+import { DEFAULT_PAGE_SIZE, type EventQuery } from "@/lib/events/types";
 
 interface HomePageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
+const FALLBACK_QUERY: EventQuery = {
+  keyword: null,
+  city: null,
+  category: null,
+  startDate: null,
+  endDate: null,
+  page: 1,
+  size: DEFAULT_PAGE_SIZE,
+};
+
 /**
- * Landing page: static hero shell + streamed feed.
- *
- * `searchParams` is awaited inside the explorer (below the Suspense
- * boundary), so the hero and header render from the static shell while the
- * filter/results area streams in with real provider data.
+ * The hero needs the current search values for its integrated form. Invalid
+ * queries are handled by the results area, so the hero simply falls back to
+ * clean defaults rather than duplicating an error state.
  */
-export default function HomePage({ searchParams }: HomePageProps) {
+async function heroQuery(searchParams: HomePageProps["searchParams"]): Promise<EventQuery> {
+  try {
+    return parseEventQuery(toURLSearchParams(await searchParams));
+  } catch {
+    return FALLBACK_QUERY;
+  }
+}
+
+export default async function HomePage({ searchParams }: HomePageProps) {
+  const query = await heroQuery(searchParams);
+
   return (
     <>
-      <section className="relative overflow-hidden">
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-          <div className="absolute -top-40 left-1/2 h-[420px] w-[760px] -translate-x-1/2 rounded-full bg-purple/25 blur-[120px]" />
-          <div className="absolute right-[-120px] top-32 h-72 w-72 rounded-full bg-indigo/20 blur-3xl" />
+      <section className="relative border-b border-navy-700/60">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div className="absolute -top-32 left-1/2 h-64 w-[520px] -translate-x-1/2 rounded-full bg-purple/20 blur-[110px]" />
+          <div className="absolute -right-24 top-6 h-56 w-56 rounded-full bg-indigo/15 blur-3xl" />
         </div>
-
-        <div className="relative mx-auto w-full max-w-6xl px-4 pb-12 pt-14 sm:px-6 sm:pt-20">
-          <p className="inline-flex items-center gap-2 rounded-full border border-indigo/40 bg-indigo/10 px-3 py-1 text-xs font-medium uppercase tracking-wider text-ice/85">
-            Live listings across Nigeria
-          </p>
-          <h1 className="mt-5 max-w-3xl text-4xl font-semibold tracking-tight text-ice sm:text-5xl">
-            Every event in Nigeria,{" "}
-            <span className="bg-gradient-to-r from-purple-bright via-indigo to-indigo-300 bg-clip-text text-transparent">
-              on one radar.
-            </span>
-          </h1>
-          <p className="mt-4 max-w-2xl text-lg leading-relaxed text-ice/65">
-            Search real listings from Bushdrum and nawhe — concerts, sports, business, tech and
-            community gatherings — updated live and linking straight to the source. No ticket
-            sales, no invented events.
-          </p>
+        <div className="relative mx-auto w-full max-w-[var(--container-page)] px-4 pb-4 pt-4 sm:px-6 sm:pb-6 sm:pt-6 lg:px-8 lg:pb-10 lg:pt-9">
+          <div className="grid items-end gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,640px)] lg:gap-10">
+            <div className="max-w-3xl">
+              <h1 className="text-3xl font-semibold tracking-tight text-ice-strong sm:text-4xl">
+                Discover what&apos;s happening.
+              </h1>
+              <p className="mt-2 max-w-2xl text-sm leading-relaxed text-ice-soft sm:text-base">
+                <span className="sm:hidden">
+                  Explore upcoming events and communities across Nigeria.
+                </span>
+                <span className="hidden sm:inline">
+                  Explore upcoming events, discover new experiences and connect with communities
+                  across Nigeria.
+                </span>
+              </p>
+            </div>
+            <div className="w-full max-w-3xl lg:max-w-none">
+              <DiscoverySearch query={query} />
+            </div>
+          </div>
         </div>
       </section>
 
-      <section className="mx-auto w-full max-w-6xl flex-1 px-4 pb-16 sm:px-6">
-        <Suspense fallback={<FeedSkeleton />}>
-          <EventsExplorer searchParams={searchParams} />
-        </Suspense>
+      <section className="mx-auto w-full flex-1 max-w-[var(--container-page)] px-4 pb-12 pt-3 sm:px-6 sm:pt-4 lg:px-8 lg:pt-6">
+        {/* Query-driven results are part of the initial HTML so they work
+            before hydration and with JavaScript disabled. */}
+        <EventsExplorer searchParams={searchParams} />
       </section>
     </>
   );

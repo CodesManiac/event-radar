@@ -10,19 +10,29 @@
  *   out-of-range pages are clamped rather than emptying — so this adapter
  *   materialises the Nigerian set (a handful of pages at most) and applies
  *   city, category and date filters locally, with locally counted totals.
- * - nawhe is UK + diaspora focused; Nigerian inventory is small but real.
  *
  * Event contract fields used: `id`, `title`, `summary`, `category`, `status`,
  * `start`, `end`, `timezone`, `image.url`, `url`, `location.{type,name,city,
- * country}`, `admission.price.{mode,currency,min_minor,max_minor}`.
+ * country}`, `admission.price.{mode,currency,min_minor,max_minor,label}`.
+  * Minor amounts use the currency's ISO exponent (two decimals for the
+  * observed NGN/GBP labels, zero for JPY, three for KWD, etc.).
  */
 
-import { dayOf, isParseableIso, todayInAppZone } from "../datetime";
+import { dayOf, normalizeProviderDate } from "../datetime";
 import { fetchJson, ProviderResponseError } from "../http";
-import { asAbsoluteUrl, asFiniteNumber, asId, asRecord, asString } from "../normalize";
+import {
+  asAbsoluteUrl,
+  asFiniteNumber,
+  asHttpsUrl,
+  asId,
+  asRecord,
+  asString,
+} from "../normalize";
+import { fromMinorUnits, sanitizePrice } from "../price";
 import type { EventProvider, ProviderQuery, ProviderResult } from "../provider";
 import { canonicalCategory, nawheCityMatches, providerCategories, findCity } from "../taxonomy";
 import type { EventItem } from "../types";
+import { eventIsUpcoming } from "../upcoming";
 
 const SOURCE = "nawhe";
 const BASE_URL = "https://nawhe.com/api/v1";
@@ -42,9 +52,13 @@ interface NawheResponse {
   meta?: { pagination?: NawhePagination };
 }
 
-/** Minor units → major units (NGN kobo, GBP pence, …). */
-function toMajorUnits(minor: number | null): number | null {
-  return minor === null ? null : minor / 100;
+/**
+ * Provider `_minor` values are converted with the ISO 4217 exponent for the
+ * explicit currency. Live labels confirm two decimals for NGN and GBP; other
+ * currencies are not assumed to share that convention.
+ */
+function toMajorUnits(minor: number | null, currency: string | null): number | null {
+  return fromMinorUnits(minor, currency);
 }
 
 function normalizeEvent(raw: unknown): EventItem | null {
@@ -54,24 +68,35 @@ function normalizeEvent(raw: unknown): EventItem | null {
   const id = asId(record.id);
   const title = asString(record.title);
   const url = asAbsoluteUrl(record.url);
-  const start = asString(record.start);
-  if (!id || !title || !url || !start || !isParseableIso(start)) return null;
+  const rawStart = asString(record.start);
+  if (!id || !title || !url || !rawStart) return null;
+
+  const start = normalizeProviderDate(rawStart, asString(record.timezone));
+  if (!start) return null;
 
   // Cancelled listings are not upcoming events; anything else is kept.
   const status = asString(record.status)?.toLowerCase();
   if (status === "cancelled" || status === "canceled") return null;
 
-  const end = asString(record.end);
+  const rawEnd = asString(record.end);
+  const end = rawEnd ? normalizeProviderDate(rawEnd, asString(record.timezone), true) : null;
   const location = asRecord(record.location);
   const locationType = asString(location?.type)?.toLowerCase();
   const image = asRecord(record.image);
   const admission = asRecord(record.admission);
   const price = asRecord(admission?.price);
-  const priceMode = asString(price?.mode)?.toLowerCase();
 
-  const priceMin = toMajorUnits(asFiniteNumber(price?.min_minor));
-  const priceMax = toMajorUnits(asFiniteNumber(price?.max_minor));
-  const currency = asString(price?.currency);
+  const description = asString(record.summary);
+  const priceModeValue = asString(price?.mode)?.toLowerCase();
+  const priceCurrency = asString(price?.currency);
+  const sanitized = sanitizePrice({
+    min: toMajorUnits(asFiniteNumber(price?.min_minor), priceCurrency),
+    max: toMajorUnits(asFiniteNumber(price?.max_minor), priceCurrency),
+    currency: priceCurrency,
+    isFree: price ? (priceModeValue === "free" ? true : priceModeValue ? false : null) : null,
+    description,
+    label: asString(price?.label),
+  });
 
   return {
     id: `${SOURCE}:${id}`,
@@ -79,10 +104,11 @@ function normalizeEvent(raw: unknown): EventItem | null {
     title,
     // `summary` is the only description the list endpoint exposes; the longer
     // description requires a per-event call, which would waste rate limit.
-    description: asString(record.summary),
-    imageUrl: asAbsoluteUrl(image?.url),
-    startDate: start,
-    endDate: end && isParseableIso(end) ? end : null,
+    description,
+    imageUrl: asHttpsUrl(image?.url),
+    startDate: start.iso,
+    isDateOnly: start.isDateOnly,
+    endDate: end?.iso ?? null,
     timezone: asString(record.timezone),
     venue: locationType === "physical" ? asString(location?.name) : null,
     city: asString(location?.city),
@@ -93,15 +119,17 @@ function normalizeEvent(raw: unknown): EventItem | null {
     category: canonicalCategory(SOURCE, asString(record.category)),
     sourceCategory: asString(record.category),
     url,
-    priceMin,
-    priceMax,
-    currency,
-    isFree: price ? (priceMode === "free" ? true : priceMode ? false : null) : null,
+    priceMin: sanitized.priceMin,
+    priceMax: sanitized.priceMax,
+    currency: sanitized.currency,
+    isFree: sanitized.isFree,
   };
 }
 
 /** Applies the filters nawhe cannot express upstream. */
 function matchesLocally(event: EventItem, query: ProviderQuery): boolean {
+  if (!eventIsUpcoming(event)) return false;
+
   const city = query.cityId ? findCity(query.cityId) : null;
   if (city && !nawheCityMatches(city, event.city)) return false;
 
@@ -113,12 +141,16 @@ function matchesLocally(event: EventItem, query: ProviderQuery): boolean {
   }
 
   const day = dayOf(event.startDate);
-  const lowerBound = query.startDate ?? todayInAppZone();
-  if (day < lowerBound) return false;
+  const endDay = event.endDate ? dayOf(event.endDate) : null;
+  if (query.startDate && day < query.startDate && (!endDay || endDay < query.startDate)) {
+    return false;
+  }
   if (query.endDate && day > query.endDate) return false;
 
   return true;
 }
+
+const EMPTY_RESULT: ProviderResult = { events: [], total: 0, complete: true, mayHaveMore: false };
 
 export const nawheProvider: EventProvider = {
   source: SOURCE,
@@ -128,11 +160,18 @@ export const nawheProvider: EventProvider = {
     // A canonical category this provider cannot filter on must not silently
     // return unfiltered results (and must not waste rate limit fetching).
     if (query.category && providerCategories(SOURCE, query.category).length === 0) {
-      return { events: [], total: 0 };
+      return EMPTY_RESULT;
+    }
+    // Unsupported legacy cities must never be answered from a broad feed.
+    if (query.cityId && findCity(query.cityId)?.availability === "unsupported") {
+      return EMPTY_RESULT;
     }
 
     const matched: EventItem[] = [];
+    const seen = new Set<string>();
     let page = 1;
+    let upstreamHasNext = false;
+    let hitPageCap = false;
 
     while (page <= MAX_PAGES) {
       const params = new URLSearchParams({
@@ -152,16 +191,24 @@ export const nawheProvider: EventProvider = {
 
       for (const raw of payload.data) {
         const event = normalizeEvent(raw);
-        if (event && matchesLocally(event, query)) matched.push(event);
+        if (!event || !matchesLocally(event, query) || seen.has(event.id)) continue;
+        seen.add(event.id);
+        matched.push(event);
       }
 
-      const hasNext = payload.meta?.pagination?.has_next === true;
-      if (!hasNext || payload.data.length === 0) break;
+      upstreamHasNext = payload.meta?.pagination?.has_next === true;
+      if (!upstreamHasNext || payload.data.length === 0) break;
       page += 1;
+      if (page > MAX_PAGES) hitPageCap = true;
     }
 
     // Totals are counted locally because the local filters narrow the set the
     // upstream pagination metadata knows nothing about.
-    return { events: matched.slice(0, query.need), total: matched.length };
+    return {
+      events: matched.slice(0, query.need),
+      total: matched.length,
+      complete: !upstreamHasNext && !hitPageCap,
+      mayHaveMore: upstreamHasNext || hitPageCap,
+    };
   },
 };

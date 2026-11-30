@@ -3,6 +3,9 @@ import { addDays, todayInAppZone } from "../datetime";
 import type { ProviderQuery } from "../provider";
 import { nawheProvider } from "../providers/nawhe";
 
+const FUTURE_DAY = addDays(todayInAppZone(), 2);
+const FUTURE_START = `${FUTURE_DAY}T18:00:00+01:00`;
+
 function baseQuery(overrides: Partial<ProviderQuery> = {}): ProviderQuery {
   return {
     keyword: null,
@@ -25,7 +28,7 @@ function rawEvent(overrides: Record<string, unknown> = {}): Record<string, unkno
     category: "concerts-music",
     tags: [],
     status: "scheduled",
-    start: "2026-11-20T18:00:00+01:00",
+    start: FUTURE_START,
     end: null,
     timezone: "Africa/Lagos",
     image: { url: "https://nawhe.com/media/event.webp" },
@@ -87,7 +90,7 @@ describe("nawheProvider", () => {
       id: "nawhe:82",
       source: "nawhe",
       title: "Erigga - The Genesis Continues",
-      startDate: "2026-11-20T18:00:00+01:00",
+      startDate: FUTURE_START,
       timezone: "Africa/Lagos",
       venue: "EUI Center",
       city: "Port Harcourt",
@@ -109,6 +112,78 @@ describe("nawheProvider", () => {
     expect(requestedUrl(mock).searchParams.get("q")).toBe("erigga");
   });
 
+  it("preserves an expensive explicit GBP amount without changing its currency", async () => {
+    stubFetch(() =>
+      payload([
+        rawEvent({
+          id: 129,
+          title: "Party with Beez",
+          summary: "Let's make unforgettable memories",
+          location: { type: "physical", name: "Tutu Event Centre", city: "Ibadan", country: "NG" },
+          admission: {
+            method: "external",
+            price: { label: "From £10,000.00", mode: "from", currency: "GBP", min_minor: 1_000_000, max_minor: null },
+          },
+        }),
+      ]),
+    );
+
+    const { events } = await nawheProvider.fetchEvents(baseQuery());
+
+    expect(events[0]).toMatchObject({
+      // 1,000,000 minor units → £10,000 using GBP's documented two decimals.
+      priceMin: 10_000,
+      priceMax: null,
+      currency: "GBP",
+      isFree: false,
+    });
+  });
+
+  it("suppresses a numeric price when the provider label names another currency", async () => {
+    stubFetch(() =>
+      payload([
+        rawEvent({
+          id: 130,
+          admission: {
+            method: "external",
+            price: { label: "From £10", mode: "from", currency: "NGN", min_minor: 1_000_000 },
+          },
+        }),
+      ]),
+    );
+
+    const { events } = await nawheProvider.fetchEvents(baseQuery());
+
+    expect(events[0]).toMatchObject({
+      priceMin: null,
+      priceMax: null,
+      currency: "NGN",
+      isFree: false,
+    });
+  });
+
+  it("does not assume two decimals for every currency", async () => {
+    stubFetch(() =>
+      payload([
+        rawEvent({
+          id: 131,
+          admission: {
+            method: "external",
+            price: { label: "¥8,000", mode: "from", currency: "JPY", min_minor: 8_000 },
+          },
+        }),
+      ]),
+    );
+
+    const { events } = await nawheProvider.fetchEvents(baseQuery());
+
+    expect(events[0]).toMatchObject({
+      priceMin: 8_000,
+      currency: "JPY",
+      isFree: false,
+    });
+  });
+
   it("maps explicit free admission and absent admission correctly", async () => {
     stubFetch(() =>
       payload([
@@ -125,7 +200,8 @@ describe("nawheProvider", () => {
 
     const { events } = await nawheProvider.fetchEvents(baseQuery());
 
-    expect(events[0]).toMatchObject({ isFree: true, priceMin: 0, priceMax: null });
+    // A zero numeric amount is redundant next to an explicit free flag.
+    expect(events[0]).toMatchObject({ isFree: true, priceMin: null, priceMax: null });
     // Missing admission means unknown, never "free" (PRD §6).
     expect(events[1]).toMatchObject({ isFree: null, priceMin: null, priceMax: null, currency: null });
   });

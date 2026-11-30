@@ -27,20 +27,36 @@ describe("EventResults", () => {
     render(await EventResults({ query: makeQuery() }));
 
     expect(getEvents).toHaveBeenCalledWith(makeQuery());
-    expect(screen.getByRole("heading", { name: /42 events/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Upcoming events" })).toBeInTheDocument();
+    expect(screen.getByText("42 events")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Lagos Jazz Night/ })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Tech Meetup/ })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Next/ })).toHaveAttribute("href", "/?page=2");
-    expect(screen.getByText(/Sorted by soonest first/)).toBeInTheDocument();
+    expect(screen.getByText("Soonest first")).toBeInTheDocument();
   });
 
   it("scopes the heading to the active city and category", async () => {
     getEvents.mockResolvedValue(makePage({ total: 1 }, [makeEvent()]));
     render(await EventResults({ query: makeQuery({ city: "lagos", category: "business" }) }));
 
-    expect(
-      screen.getByRole("heading", { name: /1 event in Lagos · Business/ }),
-    ).toBeInTheDocument();
+    expect(screen.getByText("1 event in Lagos · Business")).toBeInTheDocument();
+  });
+
+  it("uses qualified wording when source coverage is incomplete", async () => {
+    getEvents.mockResolvedValue(makePage({ total: 42, totalIsExact: false }));
+
+    render(await EventResults({ query: makeQuery() }));
+
+    expect(screen.getByText("42+ events from available sources")).toBeInTheDocument();
+  });
+
+  it("answers an unsupported legacy city without calling providers", async () => {
+    render(await EventResults({ query: makeQuery({ city: "port-harcourt" }) }));
+
+    expect(getEvents).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: "That location isn’t covered yet" })).toBeInTheDocument();
+    expect(screen.getByText(/Port Harcourt has no active source/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Browse all locations" })).toHaveAttribute("href", "/");
   });
 
   it("shows the unfiltered empty state when the feed has nothing", async () => {

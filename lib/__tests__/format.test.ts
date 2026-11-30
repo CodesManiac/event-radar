@@ -41,8 +41,13 @@ describe("formatPriceRange", () => {
     expect(formatPriceRange(1500.5, null, "NGN")).toBe("₦1,500.5");
   });
 
-  it("falls back to the currency code for malformed codes", () => {
-    expect(formatPriceRange(1000, null, "ABCD")).toBe("ABCD 1000");
+  it("formats an explicitly supplied foreign currency without converting it", () => {
+    expect(formatPriceRange(25, null, "GBP")).toBe("£25");
+  });
+
+  it("never invents a currency when the code is missing or malformed", () => {
+    expect(formatPriceRange(1000, null, null)).toBeNull();
+    expect(formatPriceRange(1000, null, "ABCD")).toBeNull();
   });
 
   it("returns null when no price is known", () => {

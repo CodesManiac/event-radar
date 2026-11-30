@@ -152,7 +152,16 @@ export function providerCategories(provider: ProviderKey, category: EventCategor
   return CANONICAL_CATEGORY_TO_PROVIDERS[provider][category] ?? [];
 }
 
-/** A Nigerian city that at least one configured provider can filter on. */
+/**
+ * How confidently the current provider set can answer queries for a city.
+ *
+ * - `live`: more than one active provider can filter on it.
+ * - `limited`: one active provider can filter on it.
+ * - `unsupported`: no active provider can answer it. The id stays parseable
+ *   for old shared URLs, but it is hidden from primary controls.
+ */
+export type CityAvailability = "live" | "limited" | "unsupported";
+
 export interface NigerianCity {
   id: string;
   label: string;
@@ -164,6 +173,7 @@ export interface NigerianCity {
    * grouped here; the event card still shows nawhe's own city value.
    */
   nawhe: string[];
+  availability: CityAvailability;
 }
 
 export const NIGERIAN_CITIES: NigerianCity[] = [
@@ -172,17 +182,91 @@ export const NIGERIAN_CITIES: NigerianCity[] = [
     label: "Lagos",
     bushdrum: "lagos",
     nawhe: ["lagos", "lagos island", "ikeja", "lekki phase 1"],
+    availability: "live",
   },
   {
+    id: "ibadan",
+    label: "Ibadan",
+    nawhe: ["ibadan"],
+    availability: "limited",
+  },
+  {
+    // Legacy/shared-link compatibility only. No active provider currently
+    // exposes a usable Port Harcourt feed, so it is not offered in controls.
     id: "port-harcourt",
     label: "Port Harcourt",
     nawhe: ["port harcourt"],
+    availability: "unsupported",
   },
+];
+
+/**
+ * Cities the UI may offer. Unsupported ids remain in `NIGERIAN_CITIES` so old
+ * URLs parse and can be answered with an explicit "not covered" state.
+ */
+export const SUPPORTED_CITIES: NigerianCity[] = NIGERIAN_CITIES.filter(
+  (city) => city.availability !== "unsupported",
+);
+
+export interface CityOption {
+  id: string;
+  label: string;
+}
+
+export const SUPPORTED_CITY_OPTIONS: CityOption[] = [
+  { id: "", label: "All Nigeria" },
+  ...SUPPORTED_CITIES.map((city) => ({ id: city.id, label: city.label })),
 ];
 
 export function findCity(id: string | null | undefined): NigerianCity | null {
   if (!id) return null;
   return NIGERIAN_CITIES.find((city) => city.id === id) ?? null;
+}
+
+/** True when a city id is known and at least one active provider can serve it. */
+export function cityHasCoverage(id: string | null | undefined): boolean {
+  if (!id) return true;
+  return findCity(id)?.availability !== "unsupported";
+}
+
+/**
+ * Explicit provider capabilities. The service uses these to skip providers
+ * that cannot answer a query instead of counting them as failures.
+ */
+export const PROVIDER_CITY_IDS: Record<ProviderKey, string[]> = {
+  bushdrum: SUPPORTED_CITIES.filter((city) => Boolean(city.bushdrum)).map((city) => city.id),
+  nawhe: SUPPORTED_CITIES.filter((city) => city.nawhe.length > 0).map((city) => city.id),
+};
+
+export const PROVIDER_CAPABILITIES: Record<
+  ProviderKey,
+  { cityIds: string[]; categories: EventCategory[] }
+> = {
+  bushdrum: {
+    cityIds: PROVIDER_CITY_IDS.bushdrum,
+    categories: EVENT_CATEGORIES.filter(
+      (category) => (CANONICAL_CATEGORY_TO_PROVIDERS.bushdrum[category]?.length ?? 0) > 0,
+    ),
+  },
+  nawhe: {
+    cityIds: PROVIDER_CITY_IDS.nawhe,
+    categories: EVENT_CATEGORIES.filter(
+      (category) => (CANONICAL_CATEGORY_TO_PROVIDERS.nawhe[category]?.length ?? 0) > 0,
+    ),
+  },
+};
+
+export function providerSupportsCity(provider: ProviderKey, cityId: string | null): boolean {
+  if (!cityId) return true;
+  return PROVIDER_CAPABILITIES[provider].cityIds.includes(cityId);
+}
+
+export function providerSupportsCategory(
+  provider: ProviderKey,
+  category: EventCategory | null,
+): boolean {
+  if (!category) return true;
+  return PROVIDER_CAPABILITIES[provider].categories.includes(category);
 }
 
 /** Human-readable provider names for provenance and status copy. */

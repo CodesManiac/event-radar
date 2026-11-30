@@ -15,20 +15,124 @@
   --color-indigo-300: #9b9aff;
   --color-ice: #ccdef6;
 
+  /* Semantic text tones: body copy stays at ice/ice-soft or brighter. */
+  --color-ice-strong: #e8f1ff;
+  --color-ice-soft: #b7cce9;
+  --color-ice-muted: #8ea8c9;
+
+  /* Status accents, always paired with text so colour is never the only cue. */
+  --color-status-good: #60d6a7;
+  --color-status-warn: #f0c674;
+  --color-status-bad: #ff9aa6;
+
+  --radius-card: 1rem;
+  --radius-pill: 999px;
+  --shadow-card: 0 12px 30px -18px rgb(6 13 32 / 0.95);
+  --shadow-card-hover: 0 18px 40px -20px rgb(142 5 194 / 0.55);
+
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --container-page: 1440px;
+
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
 html {
   color-scheme: dark;
+  scroll-behavior: smooth;
 }
 
 body {
   background-color: var(--color-navy);
   color: var(--color-ice);
   font-family: var(--font-sans);
+  overflow-x: hidden;
 }
 
 ::selection {
   background: color-mix(in oklab, var(--color-purple) 65%, transparent);
+}
+
+/* Native dialogs must stay fully absent until showModal() sets [open]. */
+dialog:not([open]) {
+  display: none !important;
+}
+
+/* Decorative horizontal scrollers keep focus visible without a cluttered bar. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Right-edge fade signals more horizontal options without adding a scrollbar. */
+.scroll-fade::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  right: 0;
+  width: 2.75rem;
+  background: linear-gradient(to right, transparent, var(--color-navy));
+  pointer-events: none;
+}
+
+/* Location listbox entrance/exit. Reduced-motion rules below neutralise both. */
+@keyframes location-dropdown-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes location-dropdown-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+}
+
+.location-dropdown-in {
+  animation: location-dropdown-in var(--duration-fast) var(--ease-out) both;
+}
+
+.location-dropdown-out {
+  animation: location-dropdown-out var(--duration-fast) var(--ease-out) both;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/*
+ * Tailwind emits utilities in breakpoint-name order, so an arbitrary `wide`
+ * variant can be overridden by a later `lg` rule. This final rule guarantees
+ * the documented four-column layout on wide desktop viewports.
+ */
+@media (min-width: 1440px) {
+  .event-results-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }

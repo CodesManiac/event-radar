@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { todayInAppZone } from "../datetime";
+import { addDays, todayInAppZone } from "../datetime";
 import { ProviderHttpError, ProviderResponseError } from "../http";
 import type { ProviderQuery } from "../provider";
 import { bushdrumProvider } from "../providers/bushdrum";
@@ -23,12 +23,16 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+const FUTURE_DAY = addDays(todayInAppZone(), 2);
+const FUTURE_START = `${FUTURE_DAY}T11:00:00`;
+const FUTURE_START_ISO = `${FUTURE_DAY}T11:00:00+01:00`;
+
 function rawEvent(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: 42,
     title: "LIPFest Opening Ceremony",
     url: "https://bushdrum.com/e/42",
-    start_time: "2026-10-22T11:00:00",
+    start_time: FUTURE_START,
     end_time: null,
     summary: "Opening ceremony and workshops",
     category: "festival",
@@ -70,7 +74,7 @@ describe("bushdrumProvider", () => {
       title: "LIPFest Opening Ceremony",
       description: "Opening ceremony and workshops",
       imageUrl: "https://cdn-ip.allevents.in/thumb.jpg",
-      startDate: "2026-10-22T11:00:00+01:00",
+      startDate: FUTURE_START_ISO,
       endDate: null,
       timezone: "Africa/Lagos",
       venue: "Freedom Park",
@@ -91,9 +95,36 @@ describe("bushdrumProvider", () => {
     expect(url.searchParams.get("city")).toBe("lagos");
     expect(url.searchParams.get("q")).toBe("fest");
     expect(url.searchParams.get("sort")).toBe("date_asc");
-    // Upcoming events by default: date_from is always sent.
-    expect(url.searchParams.get("date_from")).toBe(todayInAppZone());
+    // A short look-back lets ongoing multi-day events survive local filtering.
+    expect(url.searchParams.get("date_from")).toBe(addDays(todayInAppZone(), -30));
     expect(url.searchParams.get("date_to")).toBeNull();
+  });
+
+  it("preserves low-cost paid prices and drops non-HTTPS images from raw payloads", async () => {
+    stubFetch(() =>
+      jsonResponse({
+        events: [
+          rawEvent({
+            image_url: "http://cdn-ip.allevents.in/thumb.jpg",
+            price_min: 10,
+            price_max: 10,
+            currency: "NGN",
+          }),
+        ],
+        total: 1,
+      }),
+    );
+
+    const { events } = await bushdrumProvider.fetchEvents(baseQuery());
+
+    expect(events[0]).toMatchObject({
+      imageUrl: null,
+      // A small but structurally valid provider price is shown verbatim.
+      priceMin: 10,
+      priceMax: 10,
+      currency: "NGN",
+      isFree: false,
+    });
   });
 
   it("passes explicit date bounds through to the provider", async () => {
@@ -156,8 +187,9 @@ describe("bushdrumProvider", () => {
     const result = await bushdrumProvider.fetchEvents(baseQuery());
 
     expect(result.events).toHaveLength(0);
-    // The provider still knows about them; we just refuse to fabricate cards.
-    expect(result.total).toBe(5);
+    // Records we actually saw and rejected are not counted as usable events.
+    expect(result.total).toBe(0);
+    expect(result.complete).toBe(true);
   });
 
   it("degrades a garbage image URL to null instead of a link to our own origin", async () => {
@@ -187,7 +219,7 @@ describe("bushdrumProvider", () => {
 
     const result = await bushdrumProvider.fetchEvents(baseQuery({ category: "other" }));
 
-    expect(result).toEqual({ events: [], total: 0 });
+    expect(result).toEqual({ events: [], total: 0, complete: true, mayHaveMore: false });
     expect(mock).not.toHaveBeenCalled();
   });
 
@@ -196,7 +228,7 @@ describe("bushdrumProvider", () => {
 
     const result = await bushdrumProvider.fetchEvents(baseQuery({ cityId: "port-harcourt" }));
 
-    expect(result).toEqual({ events: [], total: 0 });
+    expect(result).toEqual({ events: [], total: 0, complete: true, mayHaveMore: false });
     expect(mock).not.toHaveBeenCalled();
   });
 
@@ -215,8 +247,41 @@ describe("bushdrumProvider", () => {
     const perPages = mock.mock.calls.map((call) => Number(new URL(String(call[0])).searchParams.get("per_page")));
     expect(perPages).toEqual([100, 20]);
     expect(result.events).toHaveLength(120);
-    // The city total is reported once, not once per chunk.
+    // The city total is reported once, not once per chunk. The inventory was
+    // truncated at `need`, so the count is explicitly incomplete.
     expect(result.total).toBe(total);
+    expect(result.complete).toBe(false);
+    expect(result.mayHaveMore).toBe(true);
+  });
+
+  it("keeps a date-only event through that whole day and preserves an ongoing event", async () => {
+    const today = todayInAppZone();
+    stubFetch(() =>
+      jsonResponse({
+        events: [
+          rawEvent({ id: 1, start_time: today, end_time: null }),
+          rawEvent({
+            id: 2,
+            start_time: `${addDays(today, -4)}T09:00:00`,
+            end_time: `${addDays(today, 2)}T18:00:00`,
+          }),
+          rawEvent({ id: 3, start_time: `${addDays(today, -4)}T09:00:00`, end_time: null }),
+        ],
+        total: 3,
+      }),
+    );
+
+    const result = await bushdrumProvider.fetchEvents(baseQuery({ need: 10 }));
+
+    expect(result.events.map((event) => event.id)).toEqual(["bushdrum:1", "bushdrum:2"]);
+    expect(result.events[0]).toMatchObject({
+      isDateOnly: true,
+      startDate: `${today}T00:00:00+01:00`,
+    });
+    // The expired record was observed and excluded from the known total.
+    expect(result.total).toBe(2);
+    expect(result.complete).toBe(true);
+    expect(result.mayHaveMore).toBe(false);
   });
 
   it("surfaces HTTP failures and malformed payloads", async () => {

@@ -26,3 +26,21 @@ export function canOptimizeImage(url: string): boolean {
     return false;
   }
 }
+
+/**
+ * Final render-time guard. Arbitrary organizer HTTPS hosts load directly in
+ * the browser with no-referrer; every other scheme degrades to fallback art.
+ */
+export function isSafeImageUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.protocol === "https:" &&
+      Boolean(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password
+    );
+  } catch {
+    return false;
+  }
+}

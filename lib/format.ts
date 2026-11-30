@@ -6,6 +6,8 @@
  * tests and consistent for Nigerian users.
  */
 
+import { isSupportedCurrency } from "./events/price";
+
 /** Fallback zone when a provider does not expose one (PRD: WAT). */
 export const FALLBACK_TIME_ZONE = "Africa/Lagos";
 
@@ -54,18 +56,45 @@ export function formatEventDate(iso: string, timeZone?: string | null): string {
   }
 }
 
-function formatAmount(amount: number, currency: string | null): string {
+/** Large day/month badge for event cards, e.g. `{ month: "Nov", day: "03" }`. */
+export function formatEventBadge(
+  iso: string,
+  timeZone?: string | null,
+): { month: string; day: string } {
+  const date = new Date(iso);
+  const zone = timeZone ?? FALLBACK_TIME_ZONE;
   try {
-    return new Intl.NumberFormat("en-NG", {
-      style: "currency",
-      currency: currency ?? "NGN",
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 2,
-    }).format(amount);
+    const month = new Intl.DateTimeFormat("en-NG", { month: "short", timeZone: zone }).format(date);
+    const day = new Intl.DateTimeFormat("en-NG", { day: "2-digit", timeZone: zone }).format(date);
+    return { month: month.toUpperCase(), day };
   } catch {
-    // Malformed currency code: show the plain number with its code.
-    return `${currency ?? "NGN"} ${amount}`;
+    return { month: "—", day: "—" };
   }
+}
+
+/** Clock time only, or null for a date-only event whose time is unknown. */
+export function formatEventTime(iso: string, timeZone?: string | null): string | null {
+  const date = new Date(iso);
+  const zone = timeZone ?? FALLBACK_TIME_ZONE;
+  try {
+    return new Intl.DateTimeFormat("en-NG", {
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone: zone,
+    }).format(date);
+  } catch {
+    return null;
+  }
+}
+
+function formatAmount(amount: number, currency: string): string {
+  // The caller validates the code first; never silently assume a currency.
+  return new Intl.NumberFormat("en-NG", {
+    style: "currency",
+    currency,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(amount);
 }
 
 /**
@@ -77,7 +106,7 @@ export function formatPriceRange(
   max: number | null,
   currency: string | null,
 ): string | null {
-  if (min === null) return null;
+  if (min === null || !isSupportedCurrency(currency)) return null;
   if (max !== null && max > min) {
     return `${formatAmount(min, currency)} – ${formatAmount(max, currency)}`;
   }
